@@ -1264,6 +1264,7 @@
       <div class="modalbtns">
         <div class="btn-row-left"><button class="btn btn-delete f-delete">Löschen</button></div>
         <div class="btn-row-left">
+          <button class="btn btn-cancel f-share">🖨️ Teilen (PDF)</button>
           <button class="btn btn-cancel f-close">Schließen</button>
           <button class="btn btn-save f-save">Speichern</button>
         </div>
@@ -1503,6 +1504,7 @@
       panelEl.querySelector('h2') && (panelsRow.querySelector(`.entryPanel[data-idx="${idx}"] h2`).textContent = h.label);
     };
     panelEl.querySelector('.f-close').onclick = ()=> closePanel(idx);
+    panelEl.querySelector('.f-share').onclick = ()=> shareEntryAsPDF(h, p.day, p.week);
     panelEl.querySelector('.f-delete').onclick = ()=>{
       p.day.hours = p.day.hours.filter(x=>x.id!==h.id);
       closePanel(idx);
@@ -1544,6 +1546,51 @@
 
   // ---------- export ----------
   const exportOverlay = document.getElementById('exportModal');
+  const CAT_LABELS = Object.fromEntries(CATEGORIES.map(c=>[c.id, c.label]));
+  function shareEntryAsPDF(h, day, week){
+    const catLabel = CAT_LABELS[h.category] || h.category;
+    const areaLabel = h.area==='shared' ? 'Geteilt (für Beratung/Feedback freigegeben)' : 'Persönlich (geschützter Reflexionsraum)';
+    const block = (title, val)=> val ? `<div class="pdfBlock"><h3>${escapeHtml(title)}</h3><p>${escapeHtml(val).replace(/\n/g,'<br>')}</p></div>` : '';
+    const tagsLine = (h.tags&&h.tags.length) ? `<div class="pdfMetaRow"><b>Schlagwörter:</b> ${h.tags.map(escapeHtml).join(', ')}</div>` : '';
+    const klassenLine = (h.klassen&&h.klassen.length) ? `<div class="pdfMetaRow"><b>Klasse(n):</b> ${h.klassen.map(escapeHtml).join(', ')}</div>` : '';
+    const moduleLine = h.moduleRef ? `<div class="pdfMetaRow"><b>Modul-Bezug:</b> ${escapeHtml(h.moduleRef)}</div>` : '';
+    const pdfLine = (h.pdfs&&h.pdfs.length) ? `<div class="pdfMetaRow"><b>PDF-Anhänge:</b> ${h.pdfs.map(p=>escapeHtml(p.name)+' ('+escapeHtml(p.tag)+')').join(', ')}</div>` : '';
+    const sketchImg = h.sketch ? `<div class="pdfBlock"><h3>Skizze</h3><img src="${h.sketch}" style="max-width:100%; border:1px solid #ccc; border-radius:6px;"></div>` : '';
+    const html = `<!DOCTYPE html><html lang="de"><head><meta charset="UTF-8"><title>${escapeHtml(h.label)}</title>
+    <style>
+      body{font-family: Georgia, 'Times New Roman', serif; color:#222; max-width:720px; margin:40px auto; padding:0 20px; line-height:1.5;}
+      h1{font-size:22px; margin-bottom:2px;}
+      .pdfMeta{font-family: Arial, sans-serif; font-size:12.5px; color:#555; margin-bottom:18px; border-bottom:1px solid #ddd; padding-bottom:14px;}
+      .pdfMetaRow{margin:3px 0;}
+      .pdfBlock{margin-bottom:18px;}
+      .pdfBlock h3{font-family: Arial, sans-serif; font-size:13px; text-transform:uppercase; letter-spacing:0.5px; color:#8a6d3b; margin:0 0 6px;}
+      .pdfBlock p{margin:0; white-space:pre-wrap;}
+      @media print{ body{margin:0; padding:20px;} }
+    </style></head>
+    <body>
+      <h1>${escapeHtml(h.label)}</h1>
+      <div class="pdfMeta">
+        <div class="pdfMetaRow"><b>Woche:</b> ${escapeHtml(week.label)} (${escapeHtml(week.sub)}) &nbsp;·&nbsp; <b>Tag:</b> ${escapeHtml(day.label)}</div>
+        <div class="pdfMetaRow"><b>Bereich:</b> ${escapeHtml(areaLabel)}</div>
+        <div class="pdfMetaRow"><b>Quelle:</b> ${escapeHtml(catLabel)}</div>
+        ${klassenLine}${tagsLine}${moduleLine}${pdfLine}
+      </div>
+      ${block('1 · Erfahrung', h.experience)}
+      ${block('2 · Reflexion', h.reflection)}
+      ${block('3 · Feedback', h.feedback)}
+      ${block('4 · Erprobung', h.nextStep)}
+      ${block('Anmerkungen', h.notes)}
+      ${sketchImg}
+    </body></html>`;
+    const win = window.open('', '_blank');
+    if(!win){ alert('Das Fenster zum Teilen wurde vom Browser blockiert. Bitte Pop-ups für diese Seite erlauben.'); return; }
+    win.document.open(); win.document.write(html); win.document.close();
+    const triggerPrint = ()=>{ win.focus(); win.print(); };
+    const img = win.document.querySelector('img');
+    if(img && !img.complete){ img.onload = triggerPrint; img.onerror = triggerPrint; }
+    else { setTimeout(triggerPrint, 200); }
+  }
+
   function generateExportText(onlyShared){
     const grouped = {};
     CATEGORIES.forEach(c=>grouped[c.id]=[]);
