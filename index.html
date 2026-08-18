@@ -61,6 +61,9 @@
   .dayRow:hover{background:rgba(255,255,255,0.08);}
   .dayRow.open{background:var(--day-bg); color:var(--day-text); font-weight:600;}
   .dayRow .dcount{font-family:'IBM Plex Mono',monospace; font-size:10px; opacity:0.8;}
+  .monthRow .wlabel{font-size:14.5px;}
+  .weekSubRow{font-weight:600; background:rgba(255,255,255,0.06);}
+  .weekSubRow.open{background:var(--week-bg); color:var(--week-text);}
   .addDayRow{padding:6px 10px; font-size:11.5px; color:var(--pin-brass); cursor:pointer; font-weight:600;}
   .addDayRow:hover{text-decoration:underline;}
 
@@ -424,6 +427,15 @@
     return {top:'KW '+week, sub:fmtShort(mon)+'–'+fmtShort(fri)};
   }
   const DAY_NAMES = ['Montag','Dienstag','Mittwoch','Donnerstag','Freitag','Samstag','Sonntag'];
+  const MONTH_NAMES = ['Januar','Februar','März','April','Mai','Juni','Juli','August','September','Oktober','November','Dezember'];
+  function monthKeyOfWeek(w){
+    const mon = mondayOfWeek(w.year, w.week);
+    return mon.getUTCFullYear()+'-'+String(mon.getUTCMonth()+1).padStart(2,'0');
+  }
+  function monthLabelFromKey(key){
+    const [y,m] = key.split('-').map(Number);
+    return MONTH_NAMES[m-1]+' '+y;
+  }
 
   function defaultData(){
     const now = new Date();
@@ -473,6 +485,7 @@
       data = raw ? JSON.parse(raw) : defaultData();
       if(data.currentTags===undefined) data.currentTags=[];
       if(data.openWeekId===undefined) data.openWeekId=null;
+      if(data.openMonthKey===undefined) data.openMonthKey=null;
       if(data.openDayId===undefined) data.openDayId=null;
       data.weeks.forEach(w=>w.days.forEach(d=>d.hours.forEach(h=>{
         if(h.event!==undefined && h.experience===undefined) h.experience = h.event;
@@ -487,8 +500,8 @@
         if(h.notes===undefined) h.notes='';
         if(h.category===undefined || CAT_COLORS[h.category]===undefined) h.category='unterricht';
       })));
-      applyCurrentWeekDefault();
     }catch(e){ data = defaultData(); }
+    { const addedWeeks = ensureWeeksPopulated(); applyCurrentWeekDefault(); if(addedWeeks) persistNow(); }
     updateGlobalSaveBtn();
     updateStorageBanner();
     updateLinkUI();
@@ -506,9 +519,31 @@
       currentWeek = sw[sw.length-1] || null;
     }
     data.openWeekId = currentWeek ? currentWeek.id : null;
+    data.openMonthKey = currentWeek ? monthKeyOfWeek(currentWeek) : null;
     if(!(currentWeek && currentWeek.days.some(d=>d.id===data.openDayId))){
       data.openDayId = null;
     }
+  }
+  // Pre-fill roughly the next 18 months of weeks so navigation never depends
+  // on manually pressing "+ Woche" — the current week always already exists.
+  function ensureWeeksPopulated(){
+    const today = new Date();
+    const startInfo = isoWeekInfo(today);
+    const existing = new Set(data.weeks.map(w=>w.year*100+w.week));
+    let y = startInfo.year, wk = startInfo.week;
+    let added = false;
+    for(let i=0;i<78;i++){
+      const key = y*100+wk;
+      if(!existing.has(key)){ data.weeks.push(makeWeek(y,wk)); existing.add(key); added = true; }
+      wk++;
+      if(wk>52){
+        const dec28 = new Date(Date.UTC(y,11,28));
+        const maxWeek = isoWeekInfo(dec28).week;
+        if(wk>maxWeek){ wk=1; y++; }
+      }
+    }
+    data.weeks.sort((a,b)=>(a.year*100+a.week)-(b.year*100+b.week));
+    return added;
   }
   let hasUnsavedChanges = false;
   function updateGlobalSaveBtn(){
@@ -623,6 +658,7 @@
             data = parsed;
             if(data.currentTags===undefined) data.currentTags=[];
             if(data.openWeekId===undefined) data.openWeekId=null;
+      if(data.openMonthKey===undefined) data.openMonthKey=null;
             if(data.openDayId===undefined) data.openDayId=null;
           }
         }catch(e){}
@@ -690,6 +726,7 @@
         data = parsed;
         if(data.currentTags===undefined) data.currentTags=[];
         if(data.openWeekId===undefined) data.openWeekId=null;
+      if(data.openMonthKey===undefined) data.openMonthKey=null;
         if(data.openDayId===undefined) data.openDayId=null;
         markDirty();
         renderAll();
@@ -809,39 +846,74 @@
   function renderSidebar(){
     const list = document.getElementById('weekList');
     list.innerHTML = '';
+
+    // group the (already chronologically sorted) weeks by month
+    const months = [];
+    const monthIndex = new Map();
     data.weeks.forEach(w=>{
-      const row = document.createElement('div');
-      row.className = 'weekRow'+(data.openWeekId===w.id?' open':'');
-      let total=0, filled=0;
-      w.days.forEach(d=>d.hours.forEach(h=>{ total++; if(h.experience||h.reflection||h.feedback||h.nextStep||h.notes) filled++; }));
-      row.innerHTML = `<div class="tdot"></div><div class="tline"></div>
-        <div class="wlabel">${escapeHtml(w.label)}</div>
-        <div class="wsub">${escapeHtml(w.sub)}</div>
-        <div class="wprog">${total? filled+'/'+total+' ausgefüllt':'noch leer'}</div>`;
-      row.onclick = ()=>{
-        data.openWeekId = (data.openWeekId===w.id) ? null : w.id;
-        if(data.openWeekId!==w.id) data.openDayId = null;
-        else if(!w.days.some(d=>d.id===data.openDayId)) data.openDayId = null;
+      const key = monthKeyOfWeek(w);
+      if(!monthIndex.has(key)){
+        monthIndex.set(key, {key, weeks:[]});
+        months.push(monthIndex.get(key));
+      }
+      monthIndex.get(key).weeks.push(w);
+    });
+
+    months.forEach(month=>{
+      const mRow = document.createElement('div');
+      const isOpenMonth = data.openMonthKey===month.key;
+      mRow.className = 'weekRow monthRow'+(isOpenMonth?' open':'');
+      let mTotal=0, mFilled=0;
+      month.weeks.forEach(w=>w.days.forEach(d=>d.hours.forEach(h=>{ mTotal++; if(h.experience||h.reflection||h.feedback||h.nextStep||h.notes) mFilled++; })));
+      mRow.innerHTML = `<div class="tdot"></div><div class="tline"></div>
+        <div class="wlabel">${escapeHtml(monthLabelFromKey(month.key))}</div>
+        <div class="wprog">${mTotal? mFilled+'/'+mTotal+' ausgefüllt':'noch leer'}</div>`;
+      mRow.onclick = ()=>{
+        data.openMonthKey = isOpenMonth ? null : month.key;
+        if(!isOpenMonth && !month.weeks.some(w=>w.id===data.openWeekId)){
+          data.openWeekId = null; data.openDayId = null;
+        }
+        if(isOpenMonth){ data.openWeekId = null; data.openDayId = null; }
         persistNow(); renderAll();
       };
-      list.appendChild(row);
+      list.appendChild(mRow);
+      if(!isOpenMonth) return;
 
-      if(data.openWeekId===w.id){
-        const dayWrap = document.createElement('div');
-        dayWrap.className='dayList';
-        w.days.forEach(d=>{
-          const dRow = document.createElement('div');
-          dRow.className = 'dayRow'+(data.openDayId===d.id?' open':'');
-          dRow.innerHTML = `<span>${escapeHtml(d.label)}</span><span class="dcount">${d.hours.length}</span>`;
-          dRow.onclick = (ev)=>{ ev.stopPropagation(); data.openDayId = data.openDayId===d.id ? null : d.id; persistNow(); renderAll(); };
-          dayWrap.appendChild(dRow);
-        });
-        const addD = document.createElement('div');
-        addD.className='addDayRow'; addD.textContent='+ Tag hinzufügen';
-        addD.onclick = (ev)=>{ ev.stopPropagation(); addDay(w); };
-        dayWrap.appendChild(addD);
-        row.after(dayWrap);
-      }
+      const weekWrap = document.createElement('div');
+      weekWrap.className='dayList';
+      month.weeks.forEach(w=>{
+        const row = document.createElement('div');
+        row.className = 'dayRow weekSubRow'+(data.openWeekId===w.id?' open':'');
+        let total=0, filled=0;
+        w.days.forEach(d=>d.hours.forEach(h=>{ total++; if(h.experience||h.reflection||h.feedback||h.nextStep||h.notes) filled++; }));
+        row.innerHTML = `<span>${escapeHtml(w.label)} <span style="opacity:0.7; font-weight:400;">(${escapeHtml(w.sub)})</span></span><span class="dcount">${total? filled+'/'+total:'—'}</span>`;
+        row.onclick = (ev)=>{
+          ev.stopPropagation();
+          data.openWeekId = (data.openWeekId===w.id) ? null : w.id;
+          if(data.openWeekId!==w.id) data.openDayId = null;
+          else if(!w.days.some(d=>d.id===data.openDayId)) data.openDayId = null;
+          persistNow(); renderAll();
+        };
+        weekWrap.appendChild(row);
+
+        if(data.openWeekId===w.id){
+          const dayWrap = document.createElement('div');
+          dayWrap.className='dayList';
+          w.days.forEach(d=>{
+            const dRow = document.createElement('div');
+            dRow.className = 'dayRow'+(data.openDayId===d.id?' open':'');
+            dRow.innerHTML = `<span>${escapeHtml(d.label)}</span><span class="dcount">${d.hours.length}</span>`;
+            dRow.onclick = (ev)=>{ ev.stopPropagation(); data.openDayId = data.openDayId===d.id ? null : d.id; persistNow(); renderAll(); };
+            dayWrap.appendChild(dRow);
+          });
+          const addD = document.createElement('div');
+          addD.className='addDayRow'; addD.textContent='+ Tag hinzufügen';
+          addD.onclick = (ev)=>{ ev.stopPropagation(); addDay(w); };
+          dayWrap.appendChild(addD);
+          weekWrap.appendChild(dayWrap);
+        }
+      });
+      list.appendChild(weekWrap);
     });
   }
   document.getElementById('addWeekBtn').onclick = ()=>{
