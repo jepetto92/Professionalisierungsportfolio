@@ -236,7 +236,7 @@
 <body>
 
 <div id="sidebar">
-  <div id="sidebarHeader"><h2>Wochen</h2><button id="addWeekBtn">+ Woche</button></div>
+  <div id="sidebarHeader"><h2>Monate</h2><button id="addWeekBtn" style="opacity:0.55; font-size:10px; padding:4px 8px;" title="Nur nötig, um über Februar 2028 hinaus zu ergänzen">+ Woche</button></div>
   <div id="weekList"></div>
 </div>
 
@@ -350,6 +350,12 @@
   const PDF_MAX_EMBED = 3 * 1024 * 1024; // 3 MB
 
   const STORAGE_KEY = 'portfolio-tree';
+  window.addEventListener('error', (e)=>{
+    try{
+      const msg = (e.message||String(e)) + (e.filename? (' @ '+e.filename+':'+e.lineno) : '');
+      if(typeof showFatalError === 'function') showFatalError(msg);
+    }catch(_){}
+  });
   const LOCAL_KEY = 'portfolio-tree-local-fallback';
   const hasCloudStorage = (typeof window.storage !== 'undefined' && window.storage !== null && typeof window.storage.set === 'function');
   const hasFSAccess = (typeof window.showOpenFilePicker === 'function' && typeof window.showSaveFilePicker === 'function');
@@ -501,11 +507,28 @@
         if(h.category===undefined || CAT_COLORS[h.category]===undefined) h.category='unterricht';
       })));
     }catch(e){ data = defaultData(); }
-    { const addedWeeks = ensureWeeksPopulated(); applyCurrentWeekDefault(); if(addedWeeks) persistNow(); }
+    try{
+      const addedWeeks = ensureWeeksPopulated();
+      applyCurrentWeekDefault();
+      if(addedWeeks) persistNow();
+    }catch(e){
+      console.error('Vorausfüllen/Öffnen fehlgeschlagen', e);
+      showFatalError('Vorausfüllen der Wochen fehlgeschlagen: ' + e.message);
+    }
     updateGlobalSaveBtn();
     updateStorageBanner();
     updateLinkUI();
-    render();
+    try{ renderAll(); }catch(e){ console.error('Rendern fehlgeschlagen', e); showFatalError('Anzeige fehlgeschlagen: ' + e.message); }
+  }
+  function showFatalError(msg){
+    let el = document.getElementById('fatalErrorBanner');
+    if(!el){
+      el = document.createElement('div');
+      el.id = 'fatalErrorBanner';
+      el.style.cssText = 'position:fixed; top:0; left:0; right:0; z-index:999; background:#a83c3c; color:#fff; padding:12px 18px; font-family:monospace; font-size:12.5px; white-space:pre-wrap;';
+      document.body.appendChild(el);
+    }
+    el.textContent = '⚠️ ' + msg;
   }
   // Every time the app is opened, make sure the calendar-current week is the
   // one shown expanded — instead of trusting whatever was left open/closed
