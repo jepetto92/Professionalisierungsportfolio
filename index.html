@@ -487,11 +487,28 @@
         if(h.notes===undefined) h.notes='';
         if(h.category===undefined || CAT_COLORS[h.category]===undefined) h.category='unterricht';
       })));
+      applyCurrentWeekDefault();
     }catch(e){ data = defaultData(); }
     updateGlobalSaveBtn();
     updateStorageBanner();
     updateLinkUI();
     render();
+  }
+  // Every time the app is opened, make sure the calendar-current week is the
+  // one shown expanded — instead of trusting whatever was left open/closed
+  // in a previous session (which could get permanently stuck collapsed).
+  function applyCurrentWeekDefault(){
+    if(!data.weeks || !data.weeks.length) return;
+    const info = isoWeekInfo(new Date());
+    let currentWeek = data.weeks.find(w=>w.year===info.year && w.week===info.week);
+    if(!currentWeek){
+      const sw = sortedWeeks();
+      currentWeek = sw[sw.length-1] || null;
+    }
+    data.openWeekId = currentWeek ? currentWeek.id : null;
+    if(!(currentWeek && currentWeek.days.some(d=>d.id===data.openDayId))){
+      data.openDayId = null;
+    }
   }
   let hasUnsavedChanges = false;
   function updateGlobalSaveBtn(){
@@ -802,11 +819,13 @@
         <div class="wsub">${escapeHtml(w.sub)}</div>
         <div class="wprog">${total? filled+'/'+total+' ausgefüllt':'noch leer'}</div>`;
       row.onclick = ()=>{
-        if(data.openWeekId===w.id){ data.openWeekId=null; data.openDayId=null; }
-        else { data.openWeekId=w.id; data.openDayId=null; }
+        data.openWeekId = (data.openWeekId===w.id) ? null : w.id;
+        if(data.openWeekId!==w.id) data.openDayId = null;
+        else if(!w.days.some(d=>d.id===data.openDayId)) data.openDayId = null;
         persistNow(); renderAll();
       };
       list.appendChild(row);
+
       if(data.openWeekId===w.id){
         const dayWrap = document.createElement('div');
         dayWrap.className='dayList';
